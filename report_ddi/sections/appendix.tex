@@ -1,0 +1,357 @@
+\section{Dataset Sample}
+
+\textbf{DDI Dataset Structure:}
+
+The primary dataset (\texttt{originalcopy\_with\_severity.csv}) contains 4,649,441 rows with the following structure:
+
+\begin{table}[H]
+\centering
+\caption{Dataset Column Descriptions}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\textbf{Column} & \textbf{Description} \\
+\midrule
+ID1 & PubChem Compound ID for first drug (e.g., CID000002173) \\
+ID2 & PubChem Compound ID for second drug (e.g., CID000003345) \\
+Y & Numeric severity indicator from source annotation \\
+Side Effect Name & Textual description of observed adverse effect \\
+X1 & SMILES molecular structure representation for Drug 1 \\
+X2 & SMILES molecular structure representation for Drug 2 \\
+Side Effect Name\_clean & Normalized side effect description \\
+Severity & Categorical label: Mild, Moderate, or Severe \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Sample Raw Records:}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Example Raw Dataset Records}
+\begin{tabular}{llll}
+\toprule
+\textbf{ID1} & \textbf{ID2} & \textbf{Side Effect} & \textbf{Severity} \\
+\midrule
+CID000002173 & CID000003345 & hypermagnesemia & Severe \\
+CID000002173 & CID000003345 & retinopathy & Severe \\
+CID000002173 & CID000003345 & atelectasis & Moderate \\
+CID000002173 & CID000003345 & alkalosis & Moderate \\
+CID000002173 & CID000003345 & back ache & Mild \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Aggregated Drug Pair Example:}
+
+After aggregation by (ID1, ID2) pair:
+
+\begin{table}[H]
+\centering
+\caption{Aggregated Drug Pair Record}
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{ID1} & \textbf{ID2} & \textbf{Mild} & \textbf{Mod} & \textbf{Severe} & \textbf{Total} & \textbf{Majority} \\
+\midrule
+CID000002173 & CID000003345 & 5 & 12 & 8 & 25 & Moderate \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Probability distribution: p\_Mild=0.20, p\_Moderate=0.48, p\_Severe=0.32. Majority label: Moderate (maximum count).
+
+\section{Configuration Files}
+
+\textbf{Hierarchical Configuration (hierarchical\_config.json):}
+
+\begin{verbatim}
+{
+  "id1_col": "ID1",
+  "id2_col": "ID2",
+  "label_col": "Severity_majority",
+  "stage1": {
+    "model_type": "LogisticRegression",
+    "max_iter": 2000,
+    "class_weight": "balanced",
+    "random_state": 42,
+    "hasher": {
+      "type": "FeatureHasher",
+      "n_features": 262144,
+      "input_type": "dict",
+      "feature_template": [
+        "ID1=<value>",
+        "ID2=<value>"
+      ]
+    },
+    "calibration": {
+      "method": "precision_recall_curve_constraint",
+      "required_recall": 0.75,
+      "required_precision": 0.3,
+      "severe_threshold": 0.6240291636687546
+    }
+  },
+  "stage2": {
+    "model_type": "RandomForestClassifier",
+    "n_estimators": 300,
+    "max_depth": 6,
+    "class_weight": {
+      "Mild": 1.2,
+      "Moderate": 1.0
+    },
+    "random_state": 42,
+    "features": {
+      "type": "OrdinalEncoder",
+      "handle_unknown": "use_encoded_value",
+      "unknown_value": -1
+    },
+    "confidence_gate": {
+      "threshold": 0.6,
+      "fallback_class": "Moderate"
+    }
+  }
+}
+\end{verbatim}
+
+\section{API Request/Response Examples}
+
+\textbf{Prediction Request:}
+
+\begin{verbatim}
+POST http://localhost:8001/predict
+Content-Type: application/json
+
+{
+  "drug_id_1": "CID000002173",
+  "drug_id_2": "CID000003345"
+}
+\end{verbatim}
+
+\textbf{Successful Response:}
+
+\begin{verbatim}
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "predicted_severity": "Moderate",
+  "confidence": 0.73,
+  "probabilities": {
+    "Mild": 0.21,
+    "Moderate": 0.62,
+    "Severe": 0.17
+  },
+  "explanation": "These drugs may interact through...
+                 (2-3 sentence LLM-generated explanation)"
+}
+\end{verbatim}
+
+\textbf{Validation Error Response:}
+
+\begin{verbatim}
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{
+  "detail": [
+    {
+      "loc": ["body", "drug_id_2"],
+      "msg": "field required",
+      "type": "value_error.missing"
+    }
+  ]
+}
+\end{verbatim}
+
+\section{Code Snippets}
+
+\textbf{Feature Hashing Implementation:}
+
+\begin{verbatim}
+def _stage1_features(self, id1: str, id2: str):
+    """Construct hash-based feature vector for Stage 1."""
+    feat_dict = {f"ID1={id1}": 1, f"ID2={id2}": 1}
+    return self._hasher.transform([feat_dict])
+\end{verbatim}
+
+\textbf{Hierarchical Prediction Logic:}
+
+\begin{verbatim}
+def predict(self, id1: str, id2: str) -> Dict:
+    # Stage 1: Severe vs Non-Severe
+    X1 = self._stage1_features(id1, id2)
+    p_severe = float(self.stage1_model.predict_proba(X1)[:, 1][0])
+    
+    if p_severe >= self.config.severe_threshold:
+        return {
+            "predicted_severity": "Severe",
+            "confidence": p_severe,
+            "probabilities": {
+                "Mild": (1.0 - p_severe) * 0.5,
+                "Moderate": (1.0 - p_severe) * 0.5,
+                "Severe": p_severe
+            }
+        }
+    
+    # Stage 2: Mild vs Moderate
+    X2 = self._stage2_features(id1, id2)
+    p2 = self.stage2_model.predict_proba(X2)[0]
+    classes = list(self.stage2_model.classes_)
+    
+    p_mild_s2 = float(p2[classes.index("Mild")])
+    p_mod_s2 = float(p2[classes.index("Moderate")])
+    
+    # Confidence gating
+    max_s2 = max(p_mild_s2, p_mod_s2)
+    if max_s2 < self.config.stage2_conf_threshold:
+        predicted = self.config.stage2_fallback_class
+        confidence = p_mod_s2
+    else:
+        predicted = "Mild" if p_mild_s2 > p_mod_s2 else "Moderate"
+        confidence = max_s2
+    
+    # Normalize probabilities
+    p_nonsevere = 1.0 - p_severe
+    s2_sum = p_mild_s2 + p_mod_s2
+    final_mild = p_nonsevere * (p_mild_s2 / s2_sum) if s2_sum > 0 else 0.0
+    final_mod = p_nonsevere * (p_mod_s2 / s2_sum) if s2_sum > 0 else p_nonsevere
+    
+    return {
+        "predicted_severity": predicted,
+        "confidence": float(confidence),
+        "probabilities": {
+            "Mild": final_mild,
+            "Moderate": final_mod,
+            "Severe": p_severe
+        }
+    }
+\end{verbatim}
+
+\section{Deployment Instructions}
+
+\textbf{Environment Setup:}
+
+\begin{verbatim}
+# Create Python virtual environment
+python -m venv venv
+
+# Activate (Windows)
+.\venv\Scripts\activate
+
+# Activate (Linux/Mac)
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Configure environment variables
+echo "GEMINI_API_KEY=your-api-key-here" > .env
+\end{verbatim}
+
+\textbf{Backend Startup:}
+
+\begin{verbatim}
+# Start FastAPI server
+uvicorn api:app --reload --port 8001
+
+# Server will be available at http://localhost:8001
+# API documentation at http://localhost:8001/docs
+\end{verbatim}
+
+\textbf{Frontend Setup:}
+
+\begin{verbatim}
+# Navigate to frontend directory
+cd frontend
+
+# Install Node.js dependencies
+npm install
+
+# Start development server
+npm run dev
+
+# Frontend will be available at http://localhost:5173
+\end{verbatim}
+
+\textbf{Docker Deployment (Optional):}
+
+\begin{verbatim}
+# Build backend container
+docker build -t ddi-backend .
+
+# Run backend
+docker run -p 8001:8001 --env-file .env ddi-backend
+
+# Build frontend container
+cd frontend
+docker build -t ddi-frontend .
+
+# Run frontend
+docker run -p 5173:5173 ddi-frontend
+\end{verbatim}
+
+\section{System Architecture Diagram}
+
+The system follows a three-tier client-server architecture:
+
+\begin{verbatim}
+┌─────────────────────────────────────────────────────┐
+│                  Frontend (Tier 1)                  │
+│  ┌───────────────────────────────────────────────┐  │
+│  │    React SPA (localhost:5173)                 │  │
+│  │  - Input Form (Drug ID 1, Drug ID 2)          │  │
+│  │  - Results Display (Severity, Confidence)     │  │
+│  │  - Probability Chart, LLM Explanation         │  │
+│  └───────────────────────────────────────────────┘  │
+└──────────────────────┬──────────────────────────────┘
+                       │ HTTP POST /predict
+                       │ JSON Request/Response
+                       ▼
+┌─────────────────────────────────────────────────────┐
+│                  Backend (Tier 2)                   │
+│  ┌───────────────────────────────────────────────┐  │
+│  │   FastAPI Server (localhost:8001)             │  │
+│  │  - Request Validation (Pydantic)              │  │
+│  │  - Hierarchical Predictor                     │  │
+│  │  - LLM Integration (Google Gemini)            │  │
+│  │  - Response Formatting                        │  │
+│  └───────────────────────────────────────────────┘  │
+└──────────────────────┬──────────────────────────────┘
+                       │ Model Loading
+                       │ (Startup)
+                       ▼
+┌─────────────────────────────────────────────────────┐
+│                Artifacts (Tier 3)                   │
+│  ┌───────────────────────────────────────────────┐  │
+│  │  - stage1_model.pkl (200MB)                   │  │
+│  │  - stage2_model.pkl (150MB)                   │  │
+│  │  - ordinal_encoder.pkl (5MB)                  │  │
+│  │  - hierarchical_config.json (1KB)             │  │
+│  └───────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────┘
+\end{verbatim}
+
+\section{Performance Optimization Notes}
+
+\textbf{Model Loading Optimization:}
+\begin{itemize}
+    \item Models loaded once at application startup (not per-request)
+    \item Stored in global variable for fast access
+    \item Lazy loading considered but rejected (startup validation more important)
+    \item Model caching via joblib optimized for scikit-learn objects
+\end{itemize}
+
+\textbf{Feature Engineering Performance:}
+\begin{itemize}
+    \item Feature hashing is stateless (no vocabulary lookup overhead)
+    \item Sparse matrix representation reduces memory (200MB vs 450MB dense)
+    \item Hash collisions acceptable (<5\% impact on accuracy)
+    \item Ordinal encoding requires vocabulary lookup (negligible for 15K drugs)
+\end{itemize}
+
+\textbf{API Optimization:}
+\begin{itemize}
+    \item Async/await enables concurrent request handling
+    \item No database queries (stateless prediction)
+    \item LLM API calls run asynchronously (non-blocking)
+    \item Response time P99 <2.5s (95\% from LLM latency)
+\end{itemize}

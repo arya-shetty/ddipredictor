@@ -1,0 +1,10 @@
+{
+  "predicted_severity": "Moderate",
+  "confidence": 0.9469201473660833,
+  "probabilities": {
+    "Mild": 0.023156771675987464,
+    "Moderate": 0.41310615157846514,
+    "Severe": 0.5637370767455474
+  },
+  "explanation": "The interaction mechanism involves Ciprofloxacin (CID000002173) inhibiting the metabolism of Warfarin (CID000003345), likely via inhibition of Cytochrome P450 enzymes. This decreased clearance elevates Warfarin plasma concentrations, significantly increasing the anticoagulant effect. The potential side effect is an elevated risk of bleeding or hemorrhage due to excessive anticoagulation (increased INR)."
+}

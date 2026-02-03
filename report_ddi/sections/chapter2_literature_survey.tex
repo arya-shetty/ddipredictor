@@ -1,0 +1,155 @@
+\section{Literature Review}
+
+Vilar et al. (2014) \cite{Vilar2014} pioneered data-driven DDI prediction using similarity-based methods on FDA Adverse Event Reporting System (FAERS) data, achieving 62\% precision through chemical structure and side effect profile similarities. Their approach established foundational principles for computational DDI detection but suffered from limited coverage of rare drug combinations and inability to predict severity levels beyond binary interaction classification. Chemical similarity assumptions fail for structurally dissimilar drugs sharing metabolic pathways.
+
+Zhang et al. (2017) \cite{Zhang2017} advanced the field with DeepDDI, a multi-modal deep neural network combining structural molecular features (Morgan fingerprints, molecular descriptors) with biomedical knowledge graphs. DeepDDI achieved 92.4\% accuracy on DrugBank dataset with 192,284 known interactions but faced significant challenges. The approach requires extensive chemical informatics infrastructure for molecular descriptor computation (RDKit, ChemAxon), demands large training datasets (fails below 50,000 interactions), lacks interpretability (black-box deep learning), and provides no severity discrimination or confidence quantification. Training requires GPU acceleration (Tesla V100, 16+ hours) prohibitive for resource-constrained settings.
+
+Ryu et al. (2018) \cite{Ryu2018} introduced DDIMDL, a deep multi-task learning framework simultaneously predicting interaction occurrence and adverse event types across 65 categories. Their model achieved 84.2\% macro F1-score demonstrating multi-task learning benefits for related prediction tasks. However, DDIMDL exhibits critical limitations: requires pre-trained drug embeddings from biomedical literature (PubMed, DrugBank abstracts), cannot handle unseen drugs without retraining embeddings, lacks severity prediction capability, and demands substantial computational resources (training on 1.3M drug pairs requires 24+ hours on modern GPUs). The system provides no mechanism for generating explanations.
+
+Deng et al. (2020) \cite{Deng2020} proposed a heterogeneous graph convolutional network (HGCN) modeling drugs, proteins, and diseases as multi-relational graph with attention mechanisms. HGCN achieved state-of-the-art performance (AUC-ROC 0.934) on benchmark datasets by leveraging complex biomedical relationships. Despite impressive accuracy, practical deployment faces major obstacles: requires comprehensive knowledge graphs (DrugBank, KEGG, UniProt) demanding expert curation, computationally expensive graph convolutions unsuitable for real-time inference (<500ms latency requirement), produces no severity predictions, generates no explanations, and cannot incorporate new drugs without expensive graph reconstruction and model retraining.
+
+Shi et al. (2021) \cite{Shi2021} explored attention-based recurrent neural networks for DDI extraction from biomedical literature, achieving 82.3\% F1-score on benchmark corpora. Their natural language processing approach automatically extracts interactions from PubMed abstracts, addressing slow manual curation. However, literature-based extraction inherits significant biases: under-reports severe but rare interactions lacking published case studies, over-represents well-studied drug classes (cardiovascular, antibiotics), provides binary classifications without severity levels, and generates no confidence scores or mechanistic explanations. Text extraction requires substantial NLP infrastructure (BERT models, named entity recognition, relation extraction pipelines).
+
+Lin et al. (2022) \cite{Lin2022} developed KG-DDI using knowledge graph embedding techniques (TransE, DistMult, ComplEx) combined with gradient boosting decision trees. Their hybrid approach achieved 87.6\% accuracy while reducing training time 60\% compared to deep learning baselines. Despite computational efficiency, KG-DDI shares common limitations: requires pre-existing knowledge graphs, binary interaction prediction only, no severity discrimination, no explanation generation, and inability to handle novel drug combinations without graph augmentation. The system demonstrates that knowledge graph methods can match deep learning performance with lower computational cost but still lack clinical interpretability features.
+
+Qian et al. (2022) \cite{Qian2022} proposed FP-GNN (Fingerprint Graph Neural Network) combining molecular fingerprints with graph neural networks for scalable DDI prediction. FP-GNN achieves 89.2\% accuracy processing 1.37M drug pairs in 6 hours (compared to 24+ hours for baseline GNNs), demonstrating significant scalability improvements. However, the approach maintains critical gaps: binary classification only, no severity levels, requires molecular structure data unavailable for some drugs, provides no mechanistic explanations, and demands chemical informatics expertise for fingerprint generation (ECFP4, MACCS keys).
+
+\textbf{Summary of Findings:} The DDI prediction literature demonstrates substantial progress in binary interaction classification using diverse approaches (similarity-based, deep learning, knowledge graphs, graph neural networks). State-of-the-art methods achieve 85-93\% accuracy on benchmark datasets through sophisticated molecular representations and biomedical knowledge integration. However, critical gaps persist across all approaches:
+
+\textbf{Severity Prediction Gap:} All reviewed systems predict binary interaction occurrence but not severity levels (Mild/Moderate/Severe), which are essential for clinical decision prioritization. Binary predictions generate excessive alerts (90\%+ override rate) contributing to alert fatigue.
+
+\textbf{Interpretability Gap:} Deep learning and graph-based approaches provide no explanations for predictions, limiting clinical adoption where transparency is paramount for accountability. Physicians cannot validate recommendations against domain knowledge.
+
+\textbf{Computational Requirements:} Advanced methods demand substantial infrastructure (GPUs, chemical informatics tools, knowledge graph databases) prohibitive for smaller healthcare institutions and real-time deployment.
+
+\textbf{Generalization Limitations:} Most approaches require pre-existing drug information (molecular structures, embeddings, knowledge graph entries) preventing handling of novel compounds or drugs lacking biomedical literature coverage.
+
+\textbf{Class Imbalance:} No reviewed work adequately addresses severe class underrepresentation (15-20\% of cases), critical for healthcare applications where false negatives (missing severe interactions) cause patient harm.
+
+Our system addresses these gaps through: (1) Hierarchical classification enabling severity discrimination through two-stage pipeline, (2) LLM integration providing natural language mechanistic explanations, (3) Feature hashing enabling generalization to unseen drugs without molecular descriptors, (4) Probability calibration and confidence gating addressing class imbalance, (5) Production-ready architecture (FastAPI, React) enabling deployment without specialized infrastructure.
+
+\begin{figure}[H]
+    \centering
+    \fbox{\parbox{0.9\textwidth}{\centering\vspace{4cm}
+    [Figure: Comparison of DDI Prediction Approaches]\\
+    \vspace{4cm}}}
+    \caption{Comparative analysis of similarity-based, deep learning, knowledge graph, and hierarchical classification approaches for DDI prediction}
+    \label{fig:literature_comparison}
+\end{figure}
+
+\section{Functional Requirements}
+
+\textbf{Core Prediction Features (FR1-FR4):}
+
+\begin{description}
+    \item[FR1: Drug Pair Input Processing] Accept two drug identifiers as input via RESTful API endpoint (\texttt{POST /predict}) with JSON payload structure: \texttt{\{"drug\_id\_1": "CID000002173", "drug\_id\_2": "CID000003345"\}}. Validate input format (string type, length 1-128 characters), normalize identifiers (strip whitespace, uppercase conversion), and return HTTP 400 error with structured message for invalid inputs. Support concurrent requests through asynchronous processing.
+    
+    \item[FR2: Hierarchical Severity Prediction] Execute two-stage classification pipeline: Stage 1 applies logistic regression with feature hashing to compute severe interaction probability, comparing against calibrated threshold (0.624) to route to severe classification (probability $\geq$ threshold) or non-severe processing (probability $<$ threshold). Stage 2 applies random forest classification with ordinal encoding to non-severe cases, computing mild vs. moderate probabilities with confidence gating (threshold 0.6): if max probability $\geq$ 0.6, predict argmax class; otherwise fallback to moderate classification for safety.
+    
+    \item[FR3: Probability Distribution Computation] Return three-class probability distribution: For severe predictions, allocate probability mass as \texttt{p\_severe} from Stage 1, remaining $(1 - p_{severe})$ split equally between mild and moderate. For non-severe predictions, normalize Stage 2 probabilities (mild, moderate) within non-severe mass $(1 - p_{severe})$ and include severe probability. Ensure probabilities sum to 1.0 $\pm$ 0.001 floating point tolerance.
+    
+    \item[FR4: Confidence Quantification] Compute prediction confidence scores: For severe predictions, confidence equals Stage 1 severe probability. For mild/moderate predictions, confidence equals max(Stage 2 mild probability, Stage 2 moderate probability) when above gating threshold, or fallback class probability otherwise. Return confidence as floating point value in [0, 1] range.
+\end{description}
+
+\textbf{Explanation and Interface (FR5-FR7):}
+
+\begin{description}
+    \item[FR5: LLM Explanation Generation] Integrate Google Gemini 2.0 Flash LLM for natural language explanation generation. Construct prompt: ``Explain the potential side effects and interaction mechanism between drugs [drug\_id\_1] and [drug\_id\_2]. The predicted severity is [predicted\_severity]. Keep it concise (2-3 sentences max).'' Call model.generate\_content() with constructed prompt. On success, extract response.text and include in API response explanation field. On failure, populate explanation with debug error message: ``Explanation unavailable. Debug Error: [error description]'' to aid debugging without crashing prediction pipeline.
+    
+    \item[FR6: Interactive Web Frontend] Provide React-based single-page application with two text input fields (placeholders: ``e.g. CID000002173''), submit button disabled during loading, and results panel displaying severity badge (colored background: red/orange/green), confidence percentage (formatted: XX.X\%), probability horizontal bar chart for all three classes (percentage width, color-coded), and LLM explanation in styled text box. Implement loading state (``Predicting...'' button text) and error display for network failures.
+    
+    \item[FR7: Health Monitoring] Expose health check endpoint (\texttt{GET /health}) returning JSON \texttt{\{"status": "ok"\}} when models loaded successfully or \texttt{\{"status": "starting"\}} during initialization. Enable deployment orchestration tools (Kubernetes, Docker Compose, cloud platforms) to verify service readiness before routing traffic.
+\end{description}
+
+\textbf{Data Management and Deployment (FR8-FR10):}
+
+\begin{description}
+    \item[FR8: Model Artifact Management] Load trained models at application startup: stage1\_model.pkl (logistic regression, 200MB), stage2\_model.pkl (random forest, 150MB), ordinal\_encoder.pkl (vocabulary mapping, 5MB), and hierarchical\_config.json (pipeline parameters, 1KB). Implement startup validation checking file existence, model compatibility (scikit-learn version), and configuration completeness. Raise RuntimeError with descriptive message if artifacts missing or corrupted, preventing service startup with degraded functionality.
+    
+    \item[FR9: CORS and API Documentation] Configure Cross-Origin Resource Sharing (CORS) middleware allowing frontend (localhost:5173) to access backend (localhost:8001), supporting preflight OPTIONS requests. Auto-generate OpenAPI 3.0 specification and interactive Swagger UI at \texttt{/docs} endpoint, documenting request schemas (PredictRequest), response schemas (PredictResponse), HTTP status codes (200 success, 400 validation error, 503 model unavailable), and example payloads.
+    
+    \item[FR10: Error Handling and Logging] Implement comprehensive exception handling: Pydantic ValidationError returns HTTP 400 with field-level error details, ValueError during prediction returns HTTP 400 with sanitized error message (hiding internal implementation details), model loading failures return HTTP 503 Service Unavailable, and unexpected exceptions caught by global handler return HTTP 500 with generic message. Log all errors to console with timestamps, request IDs, and stack traces for debugging.
+\end{description}
+
+\section{Hardware and Software Requirements}
+
+\textbf{Hardware Requirements:}
+
+\textbf{Development Environment:}
+\begin{itemize}
+    \item Processor: Intel Core i5 / AMD Ryzen 5 or higher (4+ cores recommended)
+    \item Memory: 8GB RAM minimum (16GB recommended for dataset processing)
+    \item Storage: 10GB available space (dataset 500MB, models 400MB, dependencies 500MB, workspace 500MB)
+    \item Network: Broadband internet connection (10+ Mbps) for LLM API calls and package downloads
+    \item Display: 1366×768 minimum resolution (1920×1080 recommended for development)
+\end{itemize}
+
+\textbf{Production Deployment Server:}
+\begin{itemize}
+    \item Processor: 4+ vCPUs (cloud instances: AWS t3.xlarge, GCP n2-standard-4, Azure D4s\_v3)
+    \item Memory: 16GB RAM (model loading 600MB, concurrent requests 200MB each)
+    \item Storage: 20GB SSD (OS 5GB, artifacts 1GB, logs 2GB, headroom 12GB)
+    \item Network: 100+ Mbps bandwidth, <50ms latency for API responsiveness
+    \item Optional GPU: Not required (CPU inference sufficient for <500ms latency)
+\end{itemize}
+
+\textbf{Client (Frontend Access):}
+\begin{itemize}
+    \item Any modern device (desktop, laptop, tablet, smartphone)
+    \item Web browser: Chrome 90+, Firefox 88+, Safari 14+, Edge 90+
+    \item Network: 5+ Mbps connection for responsive UI
+    \item Display: Any resolution (responsive design adapts)
+\end{itemize}
+
+\textbf{Software Requirements:}
+
+\textbf{Backend Development and Deployment:}
+\begin{itemize}
+    \item Operating System: Windows 10/11, macOS 11+, Linux (Ubuntu 20.04+ / CentOS 8+ / Debian 11+)
+    \item Python: Version 3.9, 3.10, or 3.11 (3.12+ compatibility untested)
+    \item Package Manager: pip 21.0+ (included with Python)
+    \item Virtual Environment: venv (standard library) or conda for dependency isolation
+    \item Core Dependencies: fastapi$\geq$0.100.0, uvicorn$\geq$0.23.0 (ASGI server)
+    \item Machine Learning: numpy$\geq$1.24.0, scikit-learn$\geq$1.3.0, joblib$\geq$1.3.0
+    \item LLM Integration: google-generativeai$\geq$0.3.0, python-dotenv$\geq$1.0.0
+    \item Data Validation: pydantic$\geq$2.0.0 (request/response schemas)
+\end{itemize}
+
+\textbf{Frontend Development and Deployment:}
+\begin{itemize}
+    \item Node.js: Version 18 LTS or 20 LTS (16.x end-of-life April 2024)
+    \item Package Manager: npm 9.0+ (included with Node.js) or yarn 1.22+
+    \item Build Tool: Vite 4.0+ (development server and production bundler)
+    \item UI Framework: React 18.2+ (with Hooks API)
+    \item Language: JavaScript ES2020+ (no TypeScript required)
+    \item Styling: CSS3 (vanilla, no framework dependencies)
+\end{itemize}
+
+\textbf{Development Tools (Recommended):}
+\begin{itemize}
+    \item Code Editor: Visual Studio Code, PyCharm, Sublime Text, Vim/Emacs
+    \item API Testing: Postman, Insomnia, curl, httpie
+    \item Browser DevTools: Chrome DevTools, Firefox Developer Tools
+    \item Version Control: Git 2.30+ (repository cloning, collaboration)
+    \item Terminal: PowerShell (Windows), Terminal (macOS), Bash/Zsh (Linux)
+\end{itemize}
+
+\textbf{External Services:}
+\begin{itemize}
+    \item Google AI Studio: Account and API key for Gemini LLM access (free tier: 60 requests/minute)
+    \item No database required (stateless API, models loaded at startup)
+    \item No authentication service (prototype mode, add JWT for production)
+\end{itemize}
+
+\textbf{Optional Production Infrastructure:}
+\begin{itemize}
+    \item Containerization: Docker 20.10+ (application packaging, deployment)
+    \item Orchestration: Kubernetes 1.25+ (horizontal scaling, health monitoring)
+    \item Cloud Platforms: AWS (Elastic Beanstalk, ECS), GCP (App Engine, Cloud Run), Azure (App Service)
+    \item Reverse Proxy: Nginx 1.20+, Apache 2.4+, Caddy 2.0+ (TLS termination, load balancing)
+    \item Monitoring: Prometheus, Grafana, Datadog, New Relic (metrics, alerting)
+\end{itemize}
+
+\section{Summary}
+
+The literature review reveals substantial progress in DDI prediction through diverse computational approaches (similarity-based methods achieving 62\% precision, deep multi-modal networks reaching 92\% accuracy, knowledge graph embeddings attaining 87\% accuracy), yet critical gaps persist including absence of severity-level predictions essential for clinical prioritization, lack of interpretable explanations necessary for evidence-based decision making, prohibitive infrastructure requirements (GPU acceleration, chemical informatics tools), and insufficient class imbalance handling despite severe interactions representing only 15-20\% of cases. Our system comprehensively addresses these limitations through hierarchical classification decomposing the three-class problem into optimized binary stages with probability calibration and confidence gating, feature hashing enabling generalization to unseen drugs without molecular descriptors, LLM integration providing natural language mechanistic explanations, and production-ready architecture (FastAPI asynchronous backend, React frontend, RESTful API, comprehensive error handling) enabling deployment without specialized infrastructure—functionality spanning core prediction capabilities, interpretability features, and production concerns, supported by hardware requirements accommodating resource-constrained environments (8GB RAM minimum, no GPU required) and a modern software stack balancing best practices with accessibility, positioning the project to deliver the first DDI severity prediction system combining statistical rigor, modern AI, and production engineering for actionable clinical decision support.

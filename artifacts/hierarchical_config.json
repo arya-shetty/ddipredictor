@@ -1,0 +1,45 @@
+{
+  "id1_col": "ID1",
+  "id2_col": "ID2",
+  "label_col": "Severity_majority",
+  "stage1": {
+    "model_type": "LogisticRegression",
+    "max_iter": 2000,
+    "class_weight": "balanced",
+    "random_state": 42,
+    "hasher": {
+      "type": "FeatureHasher",
+      "n_features": 262144,
+      "input_type": "dict",
+      "feature_template": [
+        "ID1=<value>",
+        "ID2=<value>"
+      ]
+    },
+    "calibration": {
+      "method": "precision_recall_curve_constraint",
+      "required_recall": 0.75,
+      "required_precision": 0.3,
+      "severe_threshold": 0.6240291636687546
+    }
+  },
+  "stage2": {
+    "model_type": "RandomForestClassifier",
+    "n_estimators": 300,
+    "max_depth": 6,
+    "class_weight": {
+      "Mild": 1.2,
+      "Moderate": 1.0
+    },
+    "random_state": 42,
+    "features": {
+      "type": "OrdinalEncoder",
+      "handle_unknown": "use_encoded_value",
+      "unknown_value": -1
+    },
+    "confidence_gate": {
+      "threshold": 0.6,
+      "fallback_class": "Moderate"
+    }
+  }
+}

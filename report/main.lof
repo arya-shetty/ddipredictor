@@ -1,0 +1,14 @@
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {3.1}{\ignorespaces Federated Learning System Architecture}}{15}{figure.caption.7}%
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {A.1}{\ignorespaces Administrator Dashboard providing an overview of training progress and system health.}}{31}{figure.caption.14}%
+\contentsline {figure}{\numberline {A.2}{\ignorespaces Admin Control Panel for managing federated runs and hospital institutions.}}{32}{figure.caption.15}%
+\contentsline {figure}{\numberline {A.3}{\ignorespaces Project Details view showing model configuration and dataset parameters.}}{32}{figure.caption.16}%
+\contentsline {figure}{\numberline {A.4}{\ignorespaces Network Topology visualization showing participating hospitals and central coordinator.}}{33}{figure.caption.17}%
+\contentsline {figure}{\numberline {A.5}{\ignorespaces Real-time training metrics for a specific federated round showing accuracy/loss curves.}}{33}{figure.caption.18}%
+\contentsline {figure}{\numberline {A.6}{\ignorespaces Hospital Client interface showing local training status and dataset statistics.}}{34}{figure.caption.19}%
